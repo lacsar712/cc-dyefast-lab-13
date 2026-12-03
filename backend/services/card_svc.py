@@ -5,18 +5,38 @@ from __future__ import annotations
 from typing import Any
 
 from db import audit, connect, now_iso
+from services import dye_gate
+from services.dye_gate import DRAFT_CARD_STATUS, REWORK_REFUSAL, REWORK_REFUSAL_DETAIL, SEALED_STATUS, rework_view
+
+
+def _with_rework_view(row: dict[str, Any]) -> dict[str, Any]:
+    """读引用拆开已封样与草稿：每行带封样锁标记，禁止叠印两套现行态。"""
+    view = rework_view(row)
+    out = dict(row)
+    out["sealed"] = view["sealed"]
+    out["can_rework"] = view["can_rework"]
+    out["rework_refusal"] = view["rework_refusal"]
+    return out
 
 
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute("SELECT * FROM shade_card ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return [dict(r) for r in rows]
+    return [_with_rework_view(dict(r)) for r in rows]
 
 
 def get_item(item_id: int) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute("SELECT * FROM shade_card WHERE id=?", (item_id,)).fetchone()
-    return dict(r) if r else None
+    return _with_rework_view(dict(r)) if r else None
+
+
+def card_detail(item_id: int) -> dict[str, Any]:
+    """色卡详情条：封样态、可回改灯、拒因同条呈现。"""
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("记录不存在")
+    return item
 
 
 def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -63,13 +83,28 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    old_status = str(old.get("status"))
+
+    # F13 终态切流锁：只堵「已封样 → 草稿色卡」这一条回改边。
+    # 已封样 → 作废 等其它合法流转、草稿 → 已封样 的正向流转均不受影响。
+    if old_status == SEALED_STATUS and status == DRAFT_CARD_STATUS:
+        audit("shade_card", item_id, "reject_status", REWORK_REFUSAL_DETAIL, actor)
+        raise ValueError(REWORK_REFUSAL)
+
     with connect() as conn:
-        conn.execute(
-            "UPDATE shade_card SET status=?, updated_at=? WHERE id=?",
-            (status, now_iso(), item_id),
+        # 条件 UPDATE 是并发原子防线：两名改档员同窗回改时，
+        # 任一已封样行都不会被改回草稿，cur.rowcount=0 即拒。
+        cur = conn.execute(
+            "UPDATE shade_card SET status=?, updated_at=? "
+            "WHERE id=? AND NOT (status=? AND ?=?)",
+            (status, now_iso(), item_id, SEALED_STATUS, status, DRAFT_CARD_STATUS),
         )
+        if cur.rowcount == 0:
+            conn.rollback()
+            audit("shade_card", item_id, "reject_status", REWORK_REFUSAL_DETAIL, actor)
+            raise ValueError(REWORK_REFUSAL)
         conn.commit()
-    audit("shade_card", item_id, "status", transition_note("shade_card", str(old.get("status")), status), actor)
+    audit("shade_card", item_id, "status", transition_note("shade_card", old_status, status), actor)
     item = get_item(item_id)
     if not item:
         raise ValueError("记录不存在")
@@ -100,6 +135,16 @@ def page_bundle() -> dict[str, Any]:
         "table": "shade_card",
         "summary": summarize(),
         "note": "出厂色卡写口只服务本工序；下游可读须走 dye_gate 联读。",
+        "rework_rule": {
+            "blocked_edge": "已封样→草稿色卡",
+            "refusal": REWORK_REFUSAL,
+            "terminal_status": SEALED_STATUS,
+        },
+        "sealed_cards": [
+            dye_gate.sealed_card_hint_for_lot(r["lot_no"])
+            for r in list_items(500)
+            if r.get("sealed")
+        ],
     }
 
 

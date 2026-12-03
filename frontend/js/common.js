@@ -116,9 +116,14 @@ window.DF = {
       const refresh = async () => {
         try {
           const data = await this.api("GET", cfg.apiBase);
-          this.renderTable(document.getElementById("data-table"), data.items || [], cfg.preferredKeys);
+          if (typeof cfg.renderItems === "function") {
+            cfg.renderItems(data.items || [], data);
+          } else {
+            this.renderTable(document.getElementById("data-table"), data.items || [], cfg.preferredKeys);
+          }
           const box = document.getElementById("summary-box");
           if (box) box.textContent = JSON.stringify({ summary: data.summary, page: data.page }, null, 2);
+          if (typeof cfg.afterRefresh === "function") cfg.afterRefresh(data);
           await this.loadTriageHint("triage-hint");
         } catch (ex) { this.flash(String(ex.message || ex), true); }
       };
@@ -145,6 +150,7 @@ window.DF = {
           await refresh();
         } catch (ex) { this.flash(String(ex.message || ex), true); }
       });
+      if (typeof cfg.onReady === "function") cfg.onReady(refresh);
       await refresh();
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);

@@ -103,7 +103,29 @@ def page_bundle() -> dict[str, Any]:
         "table": "delta_grade",
         "summary": summarize(),
         "note": "色差判级写口只服务本工序；下游可读须走 dye_gate 联读。",
+        "sealed_cards": _sealed_lot_hints(),
     }
+
+
+def sealed_card_hint(lot_no: str) -> dict[str, Any]:
+    """判级侧封样旁证：该批号色卡已封样则禁回改（只读，写口在 card_svc）。"""
+    from services.dye_gate import sealed_card_hint_for_lot
+    return sealed_card_hint_for_lot(lot_no)
+
+
+def _sealed_lot_hints() -> list[dict[str, Any]]:
+    from services.dye_gate import sealed_card_hint_for_lot
+    seen: set[str] = set()
+    hints: list[dict[str, Any]] = []
+    for row in list_items(500):
+        lot = str(row.get("lot_no") or "")
+        if lot in seen:
+            continue
+        seen.add(lot)
+        hint = sealed_card_hint_for_lot(lot)
+        if hint["sealed"]:
+            hints.append(hint)
+    return hints
 
 
 def lot_snapshot(lot_no: str) -> dict[str, Any]:

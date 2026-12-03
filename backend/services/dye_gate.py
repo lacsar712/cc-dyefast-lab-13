@@ -4,6 +4,41 @@ from __future__ import annotations
 from typing import Any
 from db import connect
 
+# F13：已封样色卡终态锁。唯一被堵的边是「已封样 → 草稿色卡」。
+SEALED_STATUS = "已封样"
+DRAFT_CARD_STATUS = "草稿色卡"
+REWORK_REFUSAL = "已封样色卡禁止回改草稿"
+REWORK_REFUSAL_DETAIL = REWORK_REFUSAL + "（终态切流锁：封样只读归档）"
+
+
+def is_sealed_card_row(row: dict[str, Any] | None) -> bool:
+    return bool(row) and str((row or {}).get("status")) == SEALED_STATUS
+
+
+def rework_view(row: dict[str, Any] | None) -> dict[str, Any]:
+    """色卡行的封样锁视图：已封样不可回改，草稿/作废可继续流转。"""
+    sealed = is_sealed_card_row(row)
+    return {
+        "sealed": sealed,
+        "can_rework": not sealed,
+        "rework_refusal": REWORK_REFUSAL if sealed else "",
+    }
+
+
+def sealed_card_hint_for_lot(lot_no: str) -> dict[str, Any]:
+    """跨表只读旁证：供 grade_svc / pad_svc 等邻工序亮封样灯，不持有写口。"""
+    card = latest_card(lot_no)
+    view = rework_view(card)
+    return {
+        "lot_no": lot_no,
+        "card_no": (card or {}).get("card_no", ""),
+        "status": (card or {}).get("status", ""),
+        "sealed": view["sealed"],
+        "can_rework": view["can_rework"],
+        "rework_refusal": view["rework_refusal"],
+    }
+
+
 def _one(sql: str, args: tuple[Any, ...]) -> dict[str, Any] | None:
     with connect() as conn:
         r = conn.execute(sql, args).fetchone()
@@ -178,12 +213,16 @@ def stage_matrix(lot_no: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for name, row, expect in rows:
         st = str((row or {}).get("status") or "缺失")
+        view = rework_view(row) if name == "出厂色卡" else {"sealed": False, "can_rework": True, "rework_refusal": ""}
         out.append({
             "stage": name,
             "status": st,
             "expect": expect,
             "ok": bool(row) and (st == expect or (name == "色差判级" and st == "已判" and (row or {}).get("rank") in ("A级", "B级"))),
             "present": bool(row),
+            "sealed": view["sealed"],
+            "can_rework": view["can_rework"],
+            "rework_refusal": view["rework_refusal"],
         })
     return out
 

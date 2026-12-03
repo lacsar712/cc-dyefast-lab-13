@@ -9,8 +9,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-DATA_DIR = Path(os.environ.get("DYEFAST_DATA", "/data"))
-DB_PATH = DATA_DIR / "dyefast.sqlite3"
+def _data_dir() -> Path:
+    # 惰性读取：测试用 monkeypatch.setenv 切换 DYEFAST_DATA 时必须即时生效，
+    # 不能在 import 期把路径固化成模块常量。
+    return Path(os.environ.get("DYEFAST_DATA", "/data"))
+
+
+def _db_path() -> Path:
+    return _data_dir() / "dyefast.sqlite3"
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS cloth_lot (
@@ -125,15 +131,15 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def ensure_db() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    _data_dir().mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(_db_path()) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
 
 @contextmanager
 def connect() -> Iterator[sqlite3.Connection]:
     ensure_db()
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(_db_path())
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -169,7 +175,7 @@ def recent_audit(limit: int = 30) -> list[dict[str, Any]]:
 def health_snapshot() -> dict[str, Any]:
     return {
         "ok": True,
-        "db": str(DB_PATH),
+        "db": str(_db_path()),
         "counts": {t: count_table(t) for t in BUSINESS_TABLES},
         "hist": {t: table_status_histogram(t) for t in BUSINESS_TABLES},
         "chain": "cloth→recipe→pad→wash/rub/light→grade→card",

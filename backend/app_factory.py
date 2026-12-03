@@ -74,21 +74,23 @@ def _body(req: falcon.Request) -> dict[str, Any]:
     return json.loads(raw.decode("utf-8"))
 
 
-def _user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
+def _user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any] | None:
     u = read_session(req).get("user")
     if not u:
         _json(resp, {"detail": "未登录"}, 401)
         resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_401, description="未登录")
+        return None
     return u
 
 
-def _write_user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
+def _write_user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any] | None:
     u = _user(req, resp)
+    if u is None:
+        return None
     if not can_write(u.get("role", "")):
         _json(resp, {"detail": "观察员只读"}, 403)
         resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_403, description="观察员只读")
+        return None
     return u
 
 
@@ -133,8 +135,9 @@ class LogoutResource:
 
 
 class CrossResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response, lot_no: str) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp, lot_no: str) -> None:
+        if _user(req, resp) is None:
+            return
         _json(resp, {
             "notes": cloth_svc.lot_snapshot(lot_no),
             "snapshot": dye_gate.snapshot(lot_no),
@@ -143,14 +146,16 @@ class CrossResource:
 
 
 class OverviewResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp) -> None:
+        if _user(req, resp) is None:
+            return
         _json(resp, dye_gate.lab_overview())
 
 
 class EvalResource:
-    def on_post(self, req: falcon.Request, resp: falcon.Response) -> None:
-        _user(req, resp)
+    def on_post(self, req, resp) -> None:
+        if _user(req, resp) is None:
+            return
         data = _body(req)
         lot_no = str(data.get("lot_no") or "").strip()
         if not lot_no:
@@ -160,35 +165,40 @@ class EvalResource:
 
 
 class PolicyResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp) -> None:
+        if _user(req, resp) is None:
+            return
         _json(resp, policy_bundle())
 
 
 class HealthResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
+    def on_get(self, req, resp) -> None:
         from db import health_snapshot, recent_audit
-        _user(req, resp)
+        if _user(req, resp) is None:
+            return
         snap = health_snapshot()
         snap["recent_audit"] = recent_audit(12)
         _json(resp, snap)
 
 
 class SelfResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp) -> None:
+        if _user(req, resp) is None:
+            return
         _json(resp, dye_gate.self_check())
 
 
 class TriageResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp) -> None:
+        if _user(req, resp) is None:
+            return
         _json(resp, {"items": dye_gate.triage_queue()})
 
 
 class ReportResource:
-    def on_get(self, req: falcon.Request, resp: falcon.Response, lot_no: str) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp, lot_no: str) -> None:
+        if _user(req, resp) is None:
+            return
         _json(resp, dye_gate.dye_report(lot_no))
 
 
@@ -197,8 +207,9 @@ class CrudResource:
         self.svc = svc
         self.name = name
 
-    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
-        _user(req, resp)
+    def on_get(self, req, resp) -> None:
+        if _user(req, resp) is None:
+            return
         if req.path.endswith("/search"):
             kw = req.get_param("q") or ""
             _json(resp, {"items": self.svc.search_keyword(kw), "resource": self.name})
@@ -209,8 +220,10 @@ class CrudResource:
             "page": self.svc.page_bundle(),
         })
 
-    def on_post(self, req: falcon.Request, resp: falcon.Response) -> None:
+    def on_post(self, req, resp) -> None:
         u = _write_user(req, resp)
+        if u is None:
+            return
         data = _body(req)
         try:
             item = self.svc.create_item(data, u["username"])
@@ -224,8 +237,10 @@ class StatusResource:
     def __init__(self, svc: Any) -> None:
         self.svc = svc
 
-    def on_post(self, req: falcon.Request, resp: falcon.Response, item_id: str) -> None:
+    def on_post(self, req, resp, item_id: str) -> None:
         u = _write_user(req, resp)
+        if u is None:
+            return
         data = _body(req)
         try:
             item = self.svc.update_status(int(item_id), str(data.get("status") or ""), u["username"])

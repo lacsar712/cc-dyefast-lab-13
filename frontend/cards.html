@@ -11,13 +11,31 @@
   <main class="loom-main">
     <header class="loom-head">
       <h1>出厂色卡</h1>
-      <p class="muted">草稿色卡可改；已封样才对外可读</p>
+      <p class="muted">草稿色卡可改；已封样终态只读，禁回改草稿</p>
       <p id="session-banner" class="muted">加载会话…</p>
     </header>
     <div id="flash-bar" class="flash hidden"></div>
     <section class="card">
       <div class="card-head"><h2>在机数据</h2><button type="button" id="btn-refresh">刷新</button></div>
       <div id="data-table"></div>
+    </section>
+    <section class="card">
+      <h2>色卡详情条（封样态 / 拒因 / 可回改灯）</h2>
+      <div class="row">
+        <label>色卡编号<input id="detail-id" type="number" min="1" placeholder="选表中编号" /></label>
+        <button type="button" id="btn-detail">读详情</button>
+      </div>
+      <pre id="card-detail-bar" class="mono">尚未读取</pre>
+      <div class="row">
+        <label>目标状态
+          <select id="rework-status">
+            <option value="草稿色卡">草稿色卡</option>
+            <option value="已封样">已封样</option>
+            <option value="作废">作废</option>
+          </select>
+        </label>
+        <button type="button" id="btn-rework" data-write-only>提交状态回改</button>
+      </div>
     </section>
     <section class="card">
       <h2>本工序写入</h2>
